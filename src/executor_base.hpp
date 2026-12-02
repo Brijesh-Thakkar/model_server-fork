@@ -101,6 +101,10 @@ class ExecutorWrapper {
         }
     }
 
+    void startThread() {
+        executorThread = std::thread(run, this->executor.get(), &finishExecutorThread, logger);
+    }
+
 protected:
     std::shared_ptr<ExecutorT> executor;
     std::atomic<bool> finishExecutorThread = false;
@@ -112,7 +116,7 @@ public:
     ExecutorWrapper(std::shared_ptr<spdlog::logger> logger, std::shared_ptr<ExecutorT> executor) :
         executor(std::move(executor)),
         logger(std::move(logger)) {
-        executorThread = std::thread(run, this->executor.get(), &finishExecutorThread, this->logger);
+        startThread();
     }
 
     absl::Status addRequest(Request request) {
@@ -126,8 +130,25 @@ public:
         return executor->failure.isFailed();
     }
 
+    void setFailureCallback(ExecutorFailureState::Callback callback) {
+        executor->failure.setCallback(std::move(callback));
+    }
+
     std::string failureReason() const {
         return executor->failure.getReason();
+    }
+
+    // Clears the failed state and starts a new executor thread. No-op if the executor has not failed.
+    bool restart() {
+        if (!executor->failure.isFailed()) {
+            return false;
+        }
+        if (executorThread.joinable()) {
+            executorThread.join();
+        }
+        executor->failure.reset();
+        startThread();
+        return true;
     }
 
     ~ExecutorWrapper() {

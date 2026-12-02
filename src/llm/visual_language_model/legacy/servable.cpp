@@ -155,6 +155,12 @@ void VisualLanguageModelLegacyServable::initializeTextStreamer(std::shared_ptr<G
         streamerConfig);
 }
 
+void VisualLanguageModelLegacyServable::setExecutorFailureCallback(std::function<void(const std::string&)> callback) {
+    if (properties->legacyExecutor) {
+        properties->legacyExecutor->setFailureCallback(std::move(callback));
+    }
+}
+
 absl::Status VisualLanguageModelLegacyServable::scheduleExecution(std::shared_ptr<GenAiServableExecutionContext>& executionContext) {
     auto legacyExecutionContext = std::static_pointer_cast<VisualLanguageModelLegacyServableExecutionContext>(executionContext);
     std::weak_ptr<VisualLanguageModelLegacyServableExecutionContext> weakContext = legacyExecutionContext;

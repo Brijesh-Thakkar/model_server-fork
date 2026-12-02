@@ -19,6 +19,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -253,6 +254,9 @@ public:
     virtual ~GenAiServable() = default;
 
     void determineDecodingMethod();
+
+    // Called from the executor thread when the executor of this servable fails and stops accepting requests.
+    virtual void setExecutorFailureCallback(std::function<void(const std::string&)>) {}
 
     // ----------- Tokenize scenario ------------
     /*

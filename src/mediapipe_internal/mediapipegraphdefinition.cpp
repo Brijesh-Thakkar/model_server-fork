@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -62,7 +63,15 @@ MediapipeGraphConfig MediapipeGraphDefinition::MGC;
 
 const std::string MediapipeGraphDefinition::SCHEDULER_CLASS_NAME{"Mediapipe"};
 
-MediapipeGraphDefinition::~MediapipeGraphDefinition() = default;
+struct MediapipeGraphDefinition::FailureNotifier {
+    std::mutex mutex;
+    MediapipeGraphDefinition* definition{nullptr};
+};
+
+MediapipeGraphDefinition::~MediapipeGraphDefinition() {
+    std::lock_guard<std::mutex> lock(failureNotifier->mutex);
+    failureNotifier->definition = nullptr;
+}
 
 namespace {
 Status initializeCalculatorMetricsForNode(
@@ -330,6 +339,7 @@ Status MediapipeGraphDefinition::dryInitializeTest() {
     return StatusCode::OK;
 }
 Status MediapipeGraphDefinition::validate(const ServableNameChecker& checker) {
+    ++servableGeneration;
     SPDLOG_LOGGER_DEBUG(modelmanager_logger, "Started validation of mediapipe: {}", getName());
     SPDLOG_LOGGER_DEBUG(modelmanager_logger, "Validation context for mediapipe: {} graph_path: {} subconfig_path: {}", getName(), this->mgconfig.getGraphPath(), this->mgconfig.getSubconfigPath());
     if (!this->sidePacketMaps->empty()) {
@@ -449,6 +459,8 @@ MediapipeGraphDefinition::MediapipeGraphDefinition(const std::string& name,
     reporter(std::make_unique<MediapipeServableMetricReporter>(
         metricsProvider ? &metricsProvider->getMetricConfig() : nullptr,
         metricsProvider ? metricsProvider->getMetricRegistry() : nullptr, name)) {
+    failureNotifier = std::make_shared<FailureNotifier>();
+    failureNotifier->definition = this;
     mgconfig = config;
     idleUnloadTimeoutSecondsCache.store(mgconfig.getIdleUnloadTimeoutSeconds(), std::memory_order_relaxed);
     passKfsRequestFlag = false;
@@ -650,6 +662,7 @@ Status MediapipeGraphDefinition::doReload(const ServableNameChecker& checker, co
     if (!validationStatus.ok() && clearMetadataOnFailure) {
         clearMetadata();
     }
+    applyPendingExecutorFailure();
     return validationStatus;
 }
 
@@ -769,10 +782,17 @@ bool MediapipeGraphDefinition::isReloadRequired(const MediapipeGraphConfig& conf
         SPDLOG_LOGGER_DEBUG(modelmanager_logger, "Reloading previously retired mediapipe definition: {}", getName());
         return true;
     }
+    if (getStateCode() == PipelineDefinitionStateCode::EXECUTOR_FAILED) {
+        SPDLOG_LOGGER_DEBUG(modelmanager_logger, "Reloading mediapipe definition with failed executor: {}", getName());
+        return true;
+    }
     return getMediapipeGraphConfig().isReloadRequired(config);
 }
 
 StatusCode MediapipeGraphDefinition::notLoadedYetCode() const {
+    if (getStateCode() == PipelineDefinitionStateCode::EXECUTOR_FAILED) {
+        return StatusCode::LLM_EXECUTOR_FAILED;
+    }
     return StatusCode::MEDIAPIPE_DEFINITION_NOT_LOADED_YET;
 }
 
@@ -799,6 +819,17 @@ Status MediapipeGraphDefinition::initializeNodes() {
                 maps.clear();
         }
     } guard{*sidePacketMaps, success};
+
+    sidePacketMaps->executorFailureCallback = [weakNotifier = std::weak_ptr<FailureNotifier>(failureNotifier), generation = servableGeneration.load()](const std::string& reason) {
+        auto notifier = weakNotifier.lock();
+        if (!notifier) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(notifier->mutex);
+        if (notifier->definition && notifier->definition->servableGeneration == generation) {
+            notifier->definition->onServableExecutorFailed(reason);
+        }
+    };
 
     GraphMetadata graphMetadata;
     auto& registry = NodeInitializerRegistry::instance();
@@ -827,5 +858,55 @@ Status MediapipeGraphDefinition::initializeNodes() {
     }
     success = true;
     return StatusCode::OK;
+}
+
+void MediapipeGraphDefinition::onServableExecutorFailed(const std::string& reason) {
+    SPDLOG_LOGGER_ERROR(modelmanager_logger, "Executor of mediapipe graph {} failed: {}", getName(), reason);
+    {
+        std::lock_guard<std::mutex> lock(pendingExecutorFailureMtx);
+        pendingExecutorFailureReason = reason;
+        pendingExecutorFailureGeneration = servableGeneration.load();
+        hasPendingExecutorFailure = true;
+    }
+    applyPendingExecutorFailure();
+}
+
+void MediapipeGraphDefinition::applyPendingExecutorFailure() const {
+    if (!hasPendingExecutorFailure) {
+        return;
+    }
+    // Not a blocking lock: reload, retire and unload hold lifecycleMtx while they destroy the servable,
+    // which joins the executor thread that can call this method. The failure stays pending and is applied later.
+    std::unique_lock<std::recursive_mutex> lock(lifecycleMtx, std::try_to_lock);
+    if (!lock.owns_lock()) {
+        return;
+    }
+    std::string reason;
+    {
+        std::lock_guard<std::mutex> pendingLock(pendingExecutorFailureMtx);
+        if (!hasPendingExecutorFailure) {
+            return;
+        }
+        if (pendingExecutorFailureGeneration != servableGeneration.load()) {
+            hasPendingExecutorFailure = false;
+            return;
+        }
+        reason = pendingExecutorFailureReason;
+    }
+    switch (status.getStateCode()) {
+    case PipelineDefinitionStateCode::BEGIN:
+    case PipelineDefinitionStateCode::RELOADING:
+        // Servables are being loaded, the failure is applied once the graph is available.
+        return;
+    case PipelineDefinitionStateCode::AVAILABLE:
+    case PipelineDefinitionStateCode::AVAILABLE_REQUIRED_REVALIDATION:
+        SPDLOG_LOGGER_ERROR(modelmanager_logger, "Mediapipe graph {} marked as not available, executor failed: {}", getName(), reason);
+        status.handle(ExecutorFailedEvent(reason));
+        break;
+    default:
+        break;
+    }
+    std::lock_guard<std::mutex> pendingLock(pendingExecutorFailureMtx);
+    hasPendingExecutorFailure = false;
 }
 }  // namespace ovms

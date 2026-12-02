@@ -21,6 +21,7 @@
 #include <queue>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <gtest/gtest.h>
 #include <spdlog/sinks/base_sink.h>
@@ -96,6 +97,15 @@ TEST(ExecutorFailureStateTest, MarkFailedIsReportedOnlyOnce) {
     EXPECT_EQ(state.getReason(), "first");
 }
 
+TEST(ExecutorFailureStateTest, ResetClearsFailure) {
+    ExecutorFailureState state;
+    state.markFailed("reason");
+    state.reset();
+    EXPECT_FALSE(state.isFailed());
+    EXPECT_TRUE(state.getReason().empty());
+    EXPECT_TRUE(state.markFailed("again"));
+}
+
 TEST(ExecutorFailureHelperTest, FailRequestCompletesRequestWithFailure) {
     FakeContext context;
     failRequest(context);
@@ -167,6 +177,26 @@ TEST(ExecutorFailureHelperTest, RequestFailureStatusDistinguishesExecutorFailure
     EXPECT_TRUE(absl::IsUnavailable(requestFailureStatus(context)));
 }
 
+TEST(ExecutorFailureStateTest, CallbackIsCalledOnceWithReasonWhenExecutorFails) {
+    auto sink = std::make_shared<FlushCountingSink>();
+    auto logger = makeLogger("executor_failure_callback_test", sink);
+    ExecutorFailureState state;
+    std::vector<std::string> reasons;
+    state.setCallback([&reasons](const std::string& reason) { reasons.push_back(reason); });
+    failExecutor(logger, state, "boom");
+    failExecutor(logger, state, "boom again");
+    ASSERT_EQ(reasons.size(), 1u);
+    EXPECT_EQ(reasons[0], "boom");
+}
+
+TEST(ExecutorFailureStateTest, CallbackSetAfterFailureIsCalledImmediately) {
+    ExecutorFailureState state;
+    state.markFailed("boom");
+    std::string received;
+    state.setCallback([&received](const std::string& reason) { received = reason; });
+    EXPECT_EQ(received, "boom");
+}
+
 class ExecutorWrapperFailureTest : public ::testing::Test {
 protected:
     std::shared_ptr<FlushCountingSink> sink = std::make_shared<FlushCountingSink>();
@@ -208,6 +238,16 @@ TEST_F(ExecutorWrapperFailureTest, DestructionAfterFailureDoesNotHang) {
     SUCCEED();
 }
 
+TEST_F(ExecutorWrapperFailureTest, FailureCallbackIsCalledFromExecutorThread) {
+    std::promise<std::string> reason;
+    auto reasonFuture = reason.get_future();
+    ExecutorWrapper<FakeExecutor> wrapper(logger, executor);
+    wrapper.setFailureCallback([&reason](const std::string& failureReason) { reason.set_value(failureReason); });
+    ASSERT_TRUE(wrapper.addRequest(std::make_shared<FakeContext>()).ok());
+    ASSERT_EQ(reasonFuture.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+    EXPECT_EQ(reasonFuture.get(), "step failed");
+}
+
 TEST_F(ExecutorWrapperFailureTest, HealthyExecutorProcessesRequests) {
     executor->shouldThrow = false;
     ExecutorWrapper<FakeExecutor> wrapper(logger, executor);
@@ -216,4 +256,22 @@ TEST_F(ExecutorWrapperFailureTest, HealthyExecutorProcessesRequests) {
     ASSERT_TRUE(isReady(context->finished));
     EXPECT_TRUE(context->success);
     EXPECT_FALSE(wrapper.isFailed());
+    EXPECT_FALSE(wrapper.restart());
+}
+
+TEST_F(ExecutorWrapperFailureTest, RestartClearsFailureAndResumesProcessing) {
+    ExecutorWrapper<FakeExecutor> wrapper(logger, executor);
+    auto failing = std::make_shared<FakeContext>();
+    ASSERT_TRUE(wrapper.addRequest(failing).ok());
+    ASSERT_TRUE(isReady(failing->finished));
+    ASSERT_TRUE(wrapper.isFailed());
+
+    executor->shouldThrow = false;
+    ASSERT_TRUE(wrapper.restart());
+    EXPECT_FALSE(wrapper.isFailed());
+
+    auto healthy = std::make_shared<FakeContext>();
+    ASSERT_TRUE(wrapper.addRequest(healthy).ok());
+    ASSERT_TRUE(isReady(healthy->finished));
+    EXPECT_TRUE(healthy->success);
 }

@@ -16,6 +16,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -30,9 +31,14 @@
 namespace ovms {
 
 class ExecutorFailureState {
+public:
+    using Callback = std::function<void(const std::string&)>;
+
+private:
     mutable std::mutex mutex;
     bool failed{false};
     std::string reason;
+    Callback callback;
 
 public:
     // Returns true only for the call that moved the state from healthy to failed.
@@ -54,6 +60,42 @@ public:
     std::string getReason() const {
         std::lock_guard<std::mutex> lock(mutex);
         return reason;
+    }
+
+    void reset() {
+        std::lock_guard<std::mutex> lock(mutex);
+        failed = false;
+        reason.clear();
+    }
+
+    // The callback survives reset(). If the executor has already failed it is called right away.
+    void setCallback(Callback newCallback) {
+        std::string failureReason;
+        Callback toCall;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            callback = std::move(newCallback);
+            if (failed) {
+                failureReason = reason;
+                toCall = callback;
+            }
+        }
+        if (toCall) {
+            toCall(failureReason);
+        }
+    }
+
+    void notifyFailed() const {
+        std::string failureReason;
+        Callback toCall;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            failureReason = reason;
+            toCall = callback;
+        }
+        if (toCall) {
+            toCall(failureReason);
+        }
     }
 };
 
@@ -111,25 +153,32 @@ template <typename Request>
 size_t failExecutor(const std::shared_ptr<spdlog::logger>& logger, ExecutorFailureState& state, std::mutex& queueMutex,
     std::queue<Request>& requests, const std::string& reason) {
     size_t failedRequests = 0;
+    bool transitioned = false;
     {
         std::lock_guard<std::mutex> lock(queueMutex);
-        state.markFailed(reason);
+        transitioned = state.markFailed(reason);
         failedRequests = failQueuedRequests(requests);
     }
     if (logger) {
         SPDLOG_LOGGER_ERROR(logger, "Executor failed: {}. Failed {} pending requests, new requests will be rejected.", reason, failedRequests);
     }
     flushExecutorLogs(logger);
+    if (transitioned) {
+        state.notifyFailed();
+    }
     return failedRequests;
 }
 
 // For executors without own request queue, whose in-flight requests are failed by the pipeline itself.
 inline void failExecutor(const std::shared_ptr<spdlog::logger>& logger, ExecutorFailureState& state, const std::string& reason) {
-    state.markFailed(reason);
+    const bool transitioned = state.markFailed(reason);
     if (logger) {
         SPDLOG_LOGGER_ERROR(logger, "Executor failed: {}. New requests will be rejected.", reason);
     }
     flushExecutorLogs(logger);
+    if (transitioned) {
+        state.notifyFailed();
+    }
 }
 
 }  // namespace ovms

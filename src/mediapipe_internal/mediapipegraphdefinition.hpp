@@ -63,14 +63,21 @@ public:
         bool lazyLoad = false);
 
     const PipelineDefinitionStatus& getStatus() const override {
+        applyPendingExecutorFailure();
         return this->status;
     }
     const std::vector<std::string>& getLoraAliases() const { return loraAliases; }
     bool shouldHideBaseModelInRouting() const { return hideBaseModelInRouting; }
     std::shared_ptr<const GraphMetadata> getMetadata() const override;
 
-    const PipelineDefinitionStateCode getStateCode() const { return status.getStateCode(); }
-    bool isAvailable() const override { return status.isAvailable(); }
+    const PipelineDefinitionStateCode getStateCode() const {
+        applyPendingExecutorFailure();
+        return status.getStateCode();
+    }
+    bool isAvailable() const override {
+        applyPendingExecutorFailure();
+        return status.isAvailable();
+    }
     const tensor_map_t getInputsInfo() const override;
     const tensor_map_t getOutputsInfo() const override;
     const MediapipeGraphConfig& getMediapipeGraphConfig() const { return this->mgconfig; }
@@ -82,6 +89,11 @@ public:
     void retire();
     Status initializeNodes();
     bool isReloadRequired(const MediapipeGraphConfig& config) const;
+
+    // Called from the executor thread of a GenAI servable that failed. The failure is recorded and moves the graph
+    // to EXECUTOR_FAILED as soon as lifecycleMtx is free and the graph is available, at the latest at the next
+    // status check. It is cleared by reloading the graph.
+    void onServableExecutorFailed(const std::string& reason);
 
     // Idle unload feature
     Status putToSleep();
@@ -141,7 +153,7 @@ protected:
     bool passKfsRequestFlag;
     std::unordered_map<std::string, mediapipe_packet_type_enum> inputTypes;
     std::unordered_map<std::string, mediapipe_packet_type_enum> outputTypes;
-    PipelineDefinitionStatus status;
+    mutable PipelineDefinitionStatus status;
 
     MediapipeGraphConfig mgconfig;
     ::mediapipe::CalculatorGraphConfig config;
@@ -153,8 +165,10 @@ protected:
     mutable std::shared_mutex metadataMtx;
 
 private:
+    struct FailureNotifier;
     StatusCode notLoadedYetCode() const override;
     StatusCode notLoadedAnymoreCode() const override;
+    void applyPendingExecutorFailure() const;
     void unloadComponentsAfterPendingExecutorsAreCreated();
     Status doReload(const ServableNameChecker& checker, const MediapipeGraphConfig& config, bool clearMetadataOnFailure);
 
@@ -182,6 +196,15 @@ private:
     const MetricProvider* metricsProvider;
     std::unique_ptr<MediapipeServableMetricReporter> reporter;
     std::shared_ptr<GraphQueue> queue;
+    // Servables hold only a weak reference to the notifier, so they do not keep the definition alive.
+    std::shared_ptr<FailureNotifier> failureNotifier;
+    // Identifies the servables created by the last validation, so that a failure reported by servables
+    // of a previous load is ignored.
+    std::atomic<uint64_t> servableGeneration{0};
+    mutable std::atomic<bool> hasPendingExecutorFailure{false};
+    mutable std::mutex pendingExecutorFailureMtx;
+    mutable std::string pendingExecutorFailureReason;
+    mutable uint64_t pendingExecutorFailureGeneration{0};
 
     // Idle unload: timestamp (nanoseconds from steady_clock epoch) of the last
     // inference activity. Updated in create() on every inference acquisition and

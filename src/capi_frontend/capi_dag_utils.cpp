@@ -43,6 +43,8 @@ OVMS_ServableState convertToServableState(ovms::PipelineDefinitionStateCode code
         return OVMS_ServableState::OVMS_STATE_LOADING_FAILED;
     case ovms::PipelineDefinitionStateCode::SLEEPING:
         return OVMS_ServableState::OVMS_STATE_AVAILABLE;
+    case ovms::PipelineDefinitionStateCode::EXECUTOR_FAILED:
+        return OVMS_ServableState::OVMS_STATE_LOADING_FAILED;
     }  // TODO #atobiszei idle management C-API change - new value in enum?
     throw new std::exception();
 }

@@ -67,12 +67,15 @@ class VisualLanguageModelLegacyExecutorWrapper {
     std::atomic<bool> finishExecutorThread = false;
 
     static void run(VisualLanguageModelLegacyExecutor* executor, std::atomic<bool>* receivedEndSignal);
+    void startThread();
 
 public:
     VisualLanguageModelLegacyExecutorWrapper(std::shared_ptr<ov::genai::VLMPipeline> pipe);
     ~VisualLanguageModelLegacyExecutorWrapper();
     absl::Status addRequest(std::shared_ptr<VisualLanguageModelLegacyServableExecutionContext> request);
     bool isFailed() const;
+    void setFailureCallback(ExecutorFailureState::Callback callback);
     std::string failureReason() const;
+    bool restart();
 };
 }  // namespace ovms

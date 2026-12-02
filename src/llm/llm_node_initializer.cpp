@@ -70,6 +70,9 @@ public:
             SPDLOG_ERROR("Failed to process LLM node graph {}", graphName);
             return status;
         }
+        if (sidePackets.executorFailureCallback) {
+            servable->setExecutorFailureCallback(sidePackets.executorFailureCallback);
+        }
         const auto maxModelLength = servable->getProperties()->maxModelLength;
         if (maxModelLength.has_value() && !metadata.setInt("max_model_len", maxModelLength.value())) {
             SPDLOG_WARN("Metadata key max_model_len is already set in graph: {}, ignoring the value from LLM node: {}", graphName, nodeName);

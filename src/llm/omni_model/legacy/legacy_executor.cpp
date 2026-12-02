@@ -108,6 +108,10 @@ void OmniModelLegacyExecutorWrapper::run(OmniModelLegacyExecutor* executor, std:
 
 OmniModelLegacyExecutorWrapper::OmniModelLegacyExecutorWrapper(std::shared_ptr<ov::genai::OmniPipeline> pipe) :
     executor(std::move(pipe)) {
+    startThread();
+}
+
+void OmniModelLegacyExecutorWrapper::startThread() {
     executorThread = std::thread(OmniModelLegacyExecutorWrapper::run, &executor, &finishExecutorThread);
 }
 
@@ -121,11 +125,27 @@ absl::Status OmniModelLegacyExecutorWrapper::addRequest(std::shared_ptr<OmniMode
     return executor.addRequest(request);
 }
 
+void OmniModelLegacyExecutorWrapper::setFailureCallback(ExecutorFailureState::Callback callback) {
+    executor.failure.setCallback(std::move(callback));
+}
+
 bool OmniModelLegacyExecutorWrapper::isFailed() const {
     return executor.failure.isFailed();
 }
 
 std::string OmniModelLegacyExecutorWrapper::failureReason() const {
     return executor.failure.getReason();
+}
+
+bool OmniModelLegacyExecutorWrapper::restart() {
+    if (!executor.failure.isFailed()) {
+        return false;
+    }
+    if (executorThread.joinable()) {
+        executorThread.join();
+    }
+    executor.failure.reset();
+    startThread();
+    return true;
 }
 }  // namespace ovms

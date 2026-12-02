@@ -58,6 +58,7 @@ class OmniModelLegacyExecutorWrapper {
     std::atomic<bool> finishExecutorThread = false;
 
     static void run(OmniModelLegacyExecutor* executor, std::atomic<bool>* receivedEndSignal);
+    void startThread();
 
 public:
     OmniModelLegacyExecutorWrapper(std::shared_ptr<ov::genai::OmniPipeline> pipe);
@@ -68,6 +69,8 @@ public:
 
     absl::Status addRequest(std::shared_ptr<OmniModelLegacyServableExecutionContext> request);
     bool isFailed() const;
+    void setFailureCallback(ExecutorFailureState::Callback callback);
     std::string failureReason() const;
+    bool restart();
 };
 }  // namespace ovms
