@@ -470,3 +470,62 @@ TEST(PipelineDefinitionStatus, SleepingThenUsedModelChangedKeepsSleeping) {
     ASSERT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::SLEEPING);
     ASSERT_TRUE(pds.isSleeping());
 }
+
+TEST(PipelineDefinitionStatus, ExecutorFailureMakesAvailablePipelineNotAvailable) {
+    PipelineDefinitionStatus pds(unusedPipelineType, unusedPipelineName);
+    pds.handle(ValidationPassedEvent());
+    pds.handle(ExecutorFailedEvent("step failed"));
+    EXPECT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::EXECUTOR_FAILED);
+    EXPECT_FALSE(pds.isAvailable());
+    EXPECT_FALSE(pds.appearsAvailable());
+    EXPECT_FALSE(pds.canEndLoaded());
+    auto [state, error] = pds.convertToModelStatus();
+    EXPECT_EQ(state, ModelVersionState::END);
+    EXPECT_EQ(error, ModelVersionStatusErrorCode::UNKNOWN);
+}
+
+TEST(PipelineDefinitionStatus, ExecutorFailureWhileRevalidationRequiredMakesPipelineNotAvailable) {
+    PipelineDefinitionStatus pds(unusedPipelineType, unusedPipelineName);
+    pds.handle(ValidationPassedEvent());
+    pds.handle(UsedModelChangedEvent(modelNotifyingDetails));
+    pds.handle(ExecutorFailedEvent());
+    EXPECT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::EXECUTOR_FAILED);
+}
+
+TEST(PipelineDefinitionStatus, ExecutorFailureIsClearedByReload) {
+    PipelineDefinitionStatus pds(unusedPipelineType, unusedPipelineName);
+    pds.handle(ValidationPassedEvent());
+    pds.handle(ExecutorFailedEvent());
+    pds.handle(ReloadEvent());
+    EXPECT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::RELOADING);
+    pds.handle(ValidationPassedEvent());
+    EXPECT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::AVAILABLE);
+    EXPECT_TRUE(pds.isAvailable());
+}
+
+TEST(PipelineDefinitionStatus, ExecutorFailedThenRetire) {
+    PipelineDefinitionStatus pds(unusedPipelineType, unusedPipelineName);
+    pds.handle(ValidationPassedEvent());
+    pds.handle(ExecutorFailedEvent());
+    pds.handle(RetireEvent());
+    EXPECT_EQ(pds.getStateCode(), ovms::PipelineDefinitionStateCode::RETIRED);
+}
+
+TEST(PipelineDefinitionStatus, ExecutorFailedEventIsIgnoredOutsideOfAvailableStates) {
+    PipelineDefinitionStatus loadingFailed(unusedPipelineType, unusedPipelineName);
+    loadingFailed.handle(ValidationFailedEvent());
+    loadingFailed.handle(ExecutorFailedEvent());
+    EXPECT_EQ(loadingFailed.getStateCode(), ovms::PipelineDefinitionStateCode::LOADING_PRECONDITION_FAILED);
+
+    PipelineDefinitionStatus sleeping(unusedPipelineType, unusedPipelineName);
+    sleeping.handle(ValidationPassedEvent());
+    sleeping.handle(SleepEvent());
+    sleeping.handle(ExecutorFailedEvent());
+    EXPECT_EQ(sleeping.getStateCode(), ovms::PipelineDefinitionStateCode::SLEEPING);
+
+    PipelineDefinitionStatus failed(unusedPipelineType, unusedPipelineName);
+    failed.handle(ValidationPassedEvent());
+    failed.handle(ExecutorFailedEvent());
+    failed.handle(ExecutorFailedEvent());
+    EXPECT_EQ(failed.getStateCode(), ovms::PipelineDefinitionStateCode::EXECUTOR_FAILED);
+}

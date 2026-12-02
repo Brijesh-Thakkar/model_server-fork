@@ -36,7 +36,8 @@ const std::string& pipelineDefinitionStateCodeToString(PipelineDefinitionStateCo
         {PipelineDefinitionStateCode::AVAILABLE_REQUIRED_REVALIDATION, "AVAILABLE_REQUIRED_REVALIDATION"},
         {PipelineDefinitionStateCode::AVAILABLE, "AVAILABLE"},
         {PipelineDefinitionStateCode::RETIRED, "RETIRED"},
-        {PipelineDefinitionStateCode::SLEEPING, "SLEEPING"}};
+        {PipelineDefinitionStateCode::SLEEPING, "SLEEPING"},
+        {PipelineDefinitionStateCode::EXECUTOR_FAILED, "EXECUTOR_FAILED"}};
     return names.at(code);
 }
 
@@ -66,6 +67,9 @@ StateKeeper BeginState::handle(const RetireEvent& e) const {
 StateChanger<SleepingState> BeginState::handle(const SleepEvent& e) const {
     return {};
 }
+StateKeeper BeginState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
 
 PipelineDefinitionStateCode ReloadState::getStateCode() const {
     return code;
@@ -92,6 +96,9 @@ StateKeeper ReloadState::handle(const SleepEvent& e) const {
     throw std::logic_error(INVALID_TRANSITION_MESSAGE);
     return {};
 }
+StateKeeper ReloadState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
 
 PipelineDefinitionStateCode AvailableState::getStateCode() const {
     return code;
@@ -116,6 +123,9 @@ StateChanger<RetiredState> AvailableState::handle(const RetireEvent& e) const {
 StateChanger<SleepingState> AvailableState::handle(const SleepEvent& e) const {
     return {};
 }
+StateChanger<ExecutorFailedState> AvailableState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
 
 PipelineDefinitionStateCode AvailableRequiredRevalidation::getStateCode() const {
     return code;
@@ -136,6 +146,9 @@ StateChanger<RetiredState> AvailableRequiredRevalidation::handle(const RetireEve
     return {};
 }
 StateChanger<SleepingState> AvailableRequiredRevalidation::handle(const SleepEvent& e) const {
+    return {};
+}
+StateChanger<ExecutorFailedState> AvailableRequiredRevalidation::handle(const ExecutorFailedEvent& e) const {
     return {};
 }
 
@@ -163,6 +176,9 @@ StateChanger<SleepingState> LoadingPreconditionFailedState::handle(const SleepEv
     // Revert a failed wake-up reload back to SLEEPING so the next request retries.
     return {};
 }
+StateKeeper LoadingPreconditionFailedState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
 
 PipelineDefinitionStateCode LoadingFailedLastValidationRequiredRevalidation::getStateCode() const {
     return code;
@@ -183,6 +199,9 @@ StateChanger<RetiredState> LoadingFailedLastValidationRequiredRevalidation::hand
     return {};
 }
 StateKeeper LoadingFailedLastValidationRequiredRevalidation::handle(const SleepEvent& e) const {
+    return {};
+}
+StateKeeper LoadingFailedLastValidationRequiredRevalidation::handle(const ExecutorFailedEvent& e) const {
     return {};
 }
 
@@ -212,6 +231,9 @@ StateKeeper RetiredState::handle(const SleepEvent& e) const {
     throw std::logic_error(INVALID_TRANSITION_MESSAGE);
     return {};
 }
+StateKeeper RetiredState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
 
 PipelineDefinitionStateCode SleepingState::getStateCode() const {
     return code;
@@ -233,6 +255,34 @@ StateKeeper SleepingState::handle(const UsedModelChangedEvent& e) const {
 }
 StateKeeper SleepingState::handle(const SleepEvent& e) const {
     throw std::logic_error(INVALID_TRANSITION_MESSAGE);
+    return {};
+}
+StateKeeper SleepingState::handle(const ExecutorFailedEvent& e) const {
+    return {};
+}
+
+PipelineDefinitionStateCode ExecutorFailedState::getStateCode() const {
+    return code;
+}
+StateChanger<ReloadState> ExecutorFailedState::handle(const ReloadEvent& e) const {
+    return {};
+}
+StateChanger<AvailableState> ExecutorFailedState::handle(const ValidationPassedEvent& e) const {
+    return {};
+}
+StateChanger<LoadingPreconditionFailedState> ExecutorFailedState::handle(const ValidationFailedEvent& e) const {
+    return {};
+}
+StateKeeper ExecutorFailedState::handle(const UsedModelChangedEvent& e) const {
+    return {};
+}
+StateChanger<RetiredState> ExecutorFailedState::handle(const RetireEvent& e) const {
+    return {};
+}
+StateKeeper ExecutorFailedState::handle(const SleepEvent& e) const {
+    return {};
+}
+StateKeeper ExecutorFailedState::handle(const ExecutorFailedEvent& e) const {
     return {};
 }
 
@@ -291,6 +341,11 @@ std::tuple<ModelVersionState, ModelVersionStatusErrorCode> PipelineDefinitionSta
         return {
             ModelVersionState::AVAILABLE,
             ModelVersionStatusErrorCode::OK};
+
+    case PipelineDefinitionStateCode::EXECUTOR_FAILED:
+        return {
+            ModelVersionState::END,
+            ModelVersionStatusErrorCode::UNKNOWN};
 
     default:
         return {};

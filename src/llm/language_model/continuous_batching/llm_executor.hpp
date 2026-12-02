@@ -195,6 +195,10 @@ public:
         return llmExecutor.failure.isFailed();
     }
 
+    void setFailureCallback(ExecutorFailureState::Callback callback) {
+        llmExecutor.failure.setCallback(std::move(callback));
+    }
+
     std::string failureReason() const {
         return llmExecutor.failure.getReason();
     }

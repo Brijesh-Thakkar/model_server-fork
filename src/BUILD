@@ -2286,6 +2286,7 @@ cc_test(
                 "//src/rerank:rerank_api_handler",
                 ":embeddings_handler_tests",
                 ":test_idle_mediapipe_test",
+                ":test_mediapipe_executor_failure_test",
                 ":test_graph_metadata_test",
                 "//src/mediapipe_internal:mediapipe_utils",
                 "//src/llm:llmcalculator_proto_owner",
@@ -2560,6 +2561,19 @@ ovms_cc_test_library(
 ovms_cc_test_library(
     name = "test_idle_mediapipe_test",
     srcs = ["test/idle_mediapipe_test.cpp"],
+    deps = [
+        ":test_constructor_enabled_model_manager",
+        ":test_utils",
+        "//src/mediapipe_internal:pipelinedefinitionstatus",
+        "//src/mediapipe_internal:libovms_mediapipe",
+        "//src/mediapipe_internal:mediapipegraphconfig",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
+ovms_cc_test_library(
+    name = "test_mediapipe_executor_failure_test",
+    srcs = ["test/mediapipe_executor_failure_test.cpp"],
     deps = [
         ":test_constructor_enabled_model_manager",
         ":test_utils",

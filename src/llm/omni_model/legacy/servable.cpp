@@ -192,6 +192,12 @@ void OmniModelLegacyServable::initializeTextStreamer(std::shared_ptr<GenAiServab
     }
 }
 
+void OmniModelLegacyServable::setExecutorFailureCallback(std::function<void(const std::string&)> callback) {
+    if (properties->legacyExecutor) {
+        properties->legacyExecutor->setFailureCallback(std::move(callback));
+    }
+}
+
 absl::Status OmniModelLegacyServable::scheduleExecution(std::shared_ptr<GenAiServableExecutionContext>& executionContext) {
     auto omniExecutionContext = std::static_pointer_cast<OmniModelLegacyServableExecutionContext>(executionContext);
     std::weak_ptr<OmniModelLegacyServableExecutionContext> weakContext = omniExecutionContext;

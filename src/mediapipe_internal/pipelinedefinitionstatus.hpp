@@ -35,7 +35,8 @@ enum class PipelineDefinitionStateCode {
     AVAILABLE_REQUIRED_REVALIDATION,
     AVAILABLE,
     RETIRED,
-    SLEEPING
+    SLEEPING,
+    EXECUTOR_FAILED
 };
 
 const std::string& pipelineDefinitionStateCodeToString(PipelineDefinitionStateCode code);
@@ -118,6 +119,11 @@ struct RetiredState;
  * Auto-reloads on the next inference request.
  */
 struct SleepingState;
+/**
+ * State in which pipeline loaded successfully, but one of its executors failed at runtime
+ * and does not accept requests anymore. Left only by reloading or retiring the pipeline.
+ */
+struct ExecutorFailedState;
 
 #define EVENT_STRUCT_WITH_NAME(x)               \
     struct x {                                  \
@@ -138,6 +144,7 @@ EVENT_STRUCT_WITH_NAME(ValidationPassedEvent);
 EVENT_STRUCT_WITH_NAME(UsedModelChangedEvent);
 EVENT_STRUCT_WITH_NAME(RetireEvent);
 EVENT_STRUCT_WITH_NAME(SleepEvent);
+EVENT_STRUCT_WITH_NAME(ExecutorFailedEvent);
 
 template <typename State>
 struct StateChanger {
@@ -163,6 +170,7 @@ struct BeginState {
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateKeeper handle(const RetireEvent& e) const;
     StateChanger<SleepingState> handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
 struct ReloadState {
@@ -174,6 +182,7 @@ struct ReloadState {
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateKeeper handle(const RetireEvent& e) const;
     StateKeeper handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
 struct AvailableState {
@@ -185,6 +194,7 @@ struct AvailableState {
     StateChanger<AvailableRequiredRevalidation> handle(const UsedModelChangedEvent& e) const;
     StateChanger<RetiredState> handle(const RetireEvent& e) const;
     StateChanger<SleepingState> handle(const SleepEvent& e) const;
+    StateChanger<ExecutorFailedState> handle(const ExecutorFailedEvent& e) const;
 };
 
 struct AvailableRequiredRevalidation {
@@ -196,6 +206,7 @@ struct AvailableRequiredRevalidation {
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateChanger<RetiredState> handle(const RetireEvent& e) const;
     StateChanger<SleepingState> handle(const SleepEvent& e) const;
+    StateChanger<ExecutorFailedState> handle(const ExecutorFailedEvent& e) const;
 };
 
 struct LoadingPreconditionFailedState {
@@ -211,6 +222,7 @@ struct LoadingPreconditionFailedState {
     // is resolved). Only wakeUpIfSleeping() sends SleepEvent from this state;
     // the watcher's unload() only does so from AVAILABLE.
     StateChanger<SleepingState> handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
 struct LoadingFailedLastValidationRequiredRevalidation {
@@ -222,6 +234,7 @@ struct LoadingFailedLastValidationRequiredRevalidation {
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateChanger<RetiredState> handle(const RetireEvent& e) const;
     StateKeeper handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
 struct RetiredState {
@@ -233,6 +246,7 @@ struct RetiredState {
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateKeeper handle(const RetireEvent& e) const;
     StateKeeper handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
 struct SleepingState {
@@ -248,9 +262,22 @@ struct SleepingState {
     StateKeeper handle(const ValidationFailedEvent& e) const;
     StateKeeper handle(const UsedModelChangedEvent& e) const;
     StateKeeper handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
 };
 
-class PipelineDefinitionStatus : public MachineState<BeginState, ReloadState, AvailableState, AvailableRequiredRevalidation, LoadingPreconditionFailedState, LoadingFailedLastValidationRequiredRevalidation, RetiredState, SleepingState> {
+struct ExecutorFailedState {
+    static const PipelineDefinitionStateCode code = PipelineDefinitionStateCode::EXECUTOR_FAILED;
+    PipelineDefinitionStateCode getStateCode() const;
+    StateChanger<ReloadState> handle(const ReloadEvent& e) const;
+    StateChanger<AvailableState> handle(const ValidationPassedEvent& e) const;
+    StateChanger<LoadingPreconditionFailedState> handle(const ValidationFailedEvent& e) const;
+    StateKeeper handle(const UsedModelChangedEvent& e) const;
+    StateChanger<RetiredState> handle(const RetireEvent& e) const;
+    StateKeeper handle(const SleepEvent& e) const;
+    StateKeeper handle(const ExecutorFailedEvent& e) const;
+};
+
+class PipelineDefinitionStatus : public MachineState<BeginState, ReloadState, AvailableState, AvailableRequiredRevalidation, LoadingPreconditionFailedState, LoadingFailedLastValidationRequiredRevalidation, RetiredState, SleepingState, ExecutorFailedState> {
 public:
     PipelineDefinitionStatus(const std::string& type, const std::string& name);
     bool isAvailable() const;

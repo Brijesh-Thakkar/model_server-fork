@@ -104,6 +104,10 @@ void VisualLanguageModelLegacyExecutorWrapper::run(VisualLanguageModelLegacyExec
 
 VisualLanguageModelLegacyExecutorWrapper::VisualLanguageModelLegacyExecutorWrapper(std::shared_ptr<ov::genai::VLMPipeline> pipe) :
     executor(std::move(pipe)) {
+    startThread();
+}
+
+void VisualLanguageModelLegacyExecutorWrapper::startThread() {
     executorThread = std::thread(VisualLanguageModelLegacyExecutorWrapper::run, &executor, &finishExecutorThread);
 }
 
@@ -117,11 +121,27 @@ absl::Status VisualLanguageModelLegacyExecutorWrapper::addRequest(std::shared_pt
     return executor.addRequest(request);
 }
 
+void VisualLanguageModelLegacyExecutorWrapper::setFailureCallback(ExecutorFailureState::Callback callback) {
+    executor.failure.setCallback(std::move(callback));
+}
+
 bool VisualLanguageModelLegacyExecutorWrapper::isFailed() const {
     return executor.failure.isFailed();
 }
 
 std::string VisualLanguageModelLegacyExecutorWrapper::failureReason() const {
     return executor.failure.getReason();
+}
+
+bool VisualLanguageModelLegacyExecutorWrapper::restart() {
+    if (!executor.failure.isFailed()) {
+        return false;
+    }
+    if (executorThread.joinable()) {
+        executorThread.join();
+    }
+    executor.failure.reset();
+    startThread();
+    return true;
 }
 }  // namespace ovms

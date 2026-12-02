@@ -161,6 +161,12 @@ absl::Status LegacyServable::prepareInputs(std::shared_ptr<GenAiServableExecutio
     return status;
 }
 
+void LegacyServable::setExecutorFailureCallback(std::function<void(const std::string&)> callback) {
+    if (properties->legacyExecutor) {
+        properties->legacyExecutor->setFailureCallback(std::move(callback));
+    }
+}
+
 absl::Status LegacyServable::scheduleExecution(std::shared_ptr<GenAiServableExecutionContext>& executionContext) {
     auto legacyExecutionContext = std::static_pointer_cast<LegacyServableExecutionContext>(executionContext);
     std::weak_ptr<LegacyServableExecutionContext> weakContext = legacyExecutionContext;

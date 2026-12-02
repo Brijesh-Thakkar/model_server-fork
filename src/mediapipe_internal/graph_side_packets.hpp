@@ -15,6 +15,7 @@
 //*****************************************************************************
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -81,6 +82,8 @@ struct GraphSidePackets {
     TtsServableMap ttsServableMap;
     std::vector<std::string> loraAliases;
     bool hideBaseModelInRouting = false;
+    // Set by the graph definition before nodes are initialized. Servables call it when their executor fails.
+    std::function<void(const std::string&)> executorFailureCallback;
     void clear() {
         calculatorMetrics.clear();
         pythonNodeResourcesMap.clear();

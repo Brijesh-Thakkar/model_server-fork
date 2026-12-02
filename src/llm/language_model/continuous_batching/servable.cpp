@@ -17,6 +17,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../../../logging.hpp"
@@ -133,6 +134,12 @@ std::shared_ptr<GenAiServableExecutionContext> ContinuousBatchingServable::creat
 
 std::shared_ptr<GenAiServableProperties> ContinuousBatchingServable::getProperties() {
     return properties;
+}
+
+void ContinuousBatchingServable::setExecutorFailureCallback(std::function<void(const std::string&)> callback) {
+    if (properties->llmExecutorWrapper) {
+        properties->llmExecutorWrapper->setFailureCallback(std::move(callback));
+    }
 }
 
 absl::Status ContinuousBatchingServable::scheduleExecution(std::shared_ptr<GenAiServableExecutionContext>& executionContext) {
